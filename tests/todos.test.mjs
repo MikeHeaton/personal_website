@@ -7,8 +7,6 @@ import { createTodoHandler } from '../lib/todo-api.mjs';
 import { validTodoBearer } from '../lib/todo-auth.mjs';
 import { createSession, passwordHash } from '../lib/display-auth.mjs';
 import login from '../pages/api/display/login.js';
-import { displayMode, nextDisplayRefresh, todoLines, todoPages, todosPanel } from '../lib/display/todos.mjs';
-import { layout, renderScene } from '../lib/display/scene.mjs';
 
 const first = 'be4b6329-4c74-4a5d-b3bc-fbeadf8da4c8';
 const second = 'ab3558b5-8741-4aaa-a421-f8ba1ab05f31';
@@ -173,30 +171,6 @@ test('login returns to the phone app but rejects arbitrary return destinations',
   }
   const res = response(); login({ method: 'POST', headers: {}, body: { password: 'wrong', returnTo: '/todos' } }, res);
   assert.equal(res.url, '/todos?error=1');
-});
-
-test('display switches on every minute boundary and keeps other panels', () => {
-  const start = Date.parse('2026-11-10T18:00:00Z');
-  assert.equal(displayMode(start), 'weather'); assert.equal(displayMode(start + 60000), 'todos'); assert.equal(displayMode(start + 120000), 'weather');
-  assert.equal(nextDisplayRefresh(start + 59999), start + 60000);
-  const scene = renderScene({ serverTime: start + 60000, weather: null, calendar: null, todos: listTodos(fixture()) });
-  assert.match(scene, /id="todos-panel"/); assert.match(scene, /Buy milk/); assert.match(scene, /id="calendar"/); assert.match(scene, /id="habits"/); assert.match(scene, /SAN FRANCISCO/);
-  assert.doesNotMatch(scene, /<script|id="forecast"/);
-  assert.doesNotMatch(renderScene({ serverTime: start, weather: null, calendar: null, todos: listTodos(fixture()) }), /id="todos-panel"/);
-});
-
-test('two-column overflow pages cover every item in order, fit the frame and escape text', () => {
-  const items = Array.from({ length: 45 }, (_, index) => ({ id: String(index), text: index === 0 ? '<script>alert("x")</script>' : `Task ${index} ${'long '.repeat(20)}` }));
-  const pages = todoPages(items);
-  assert.ok(pages.length > 1);
-  assert.deepEqual(pages.flat(2).map((item) => item.id), items.map((item) => item.id));
-  for (const page of pages) for (const column of page) for (const item of column) assert.ok(66 + item.offset + (item.lines.length - 1) * 32 < layout.forecast.height);
-  assert.ok(todoLines('w'.repeat(300)).every((line) => line.length <= 31));
-  assert.ok(todoLines('W'.repeat(300)).every((line) => line.length <= 15));
-  assert.deepEqual(todoPages(Array.from({ length: 4 }, (_, index) => ({ id: String(index), text: `Task ${index}` })))[0].map((column) => column.length), [2, 2]);
-  assert.doesNotMatch(todosPanel({ items }, layout.forecast, 60000), /<script>/);
-  assert.match(todosPanel({ items: [] }, layout.forecast, 60000), /All done/);
-  assert.match(todosPanel(null, layout.forecast, 60000), /unavailable/);
 });
 
 test('home-screen manifest and PNG icons define a standalone app scoped to the list', () => {

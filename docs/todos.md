@@ -1,10 +1,10 @@
 # Shared family to-do list
 
-The phone app is `/todos`. The dashboard at `/display` alternates its five-day forecast and a two-column to-do panel on one-minute boundaries. Calendars, habits, current conditions and the hourly chart remain visible. Weather/calendar caches keep their ten-minute interval. The display uses server-rendered SVG and HTML refresh, with no client JavaScript. Long lists page across successive to-do appearances, in saved order down the left column then the right. Display labels use at most two lines; the phone shows the complete text.
+The standalone phone app is `/todos`, with its authenticated API at `/api/todos`. The `/display` dashboard does not read or render this list; its one-minute notice-board rotation is documented separately in `spec.md`.
 
 ## Storage and setup
 
-The single source of truth is a JSON string in durable Upstash Redis. No application data is written to Vercel's ephemeral filesystem, the repository or browser local storage. To-do data is separate from `display:habits:*`. Backups and revision history are intentionally deferred; the authenticated export endpoint downloads the current document but is not an automatic backup.
+The single source of truth is a JSON string in durable Upstash Redis. No application data is written to Vercel's ephemeral filesystem, the repository or browser local storage. To-do data is separate from `display:habits:*` and `display:gratitudes`. Backups and revision history are intentionally deferred; the authenticated export endpoint downloads the current document but is not an automatic backup.
 
 Required server environment variables:
 
@@ -126,5 +126,5 @@ Add, complete, restore and delete items directly. Choose Arrange for touch-drag 
 - Use an isolated namespace: unauthorized requests to every endpoint, valid cookie/bearer requests, CSRF rejection, exact validation and failure responses.
 - Exercise concurrent additions/completions, identical-key retries, conflicting-key retries, stale reorder and corrupted storage without data loss.
 - Confirm new clients, service restarts and separate deployments read identical IDs/order/archive from the same key; initialization must not replace data.
-- Check weather and to-do slots on consecutive minute boundaries, multi-page overflow, long words, escaping, empty and unavailable lists; keep other dashboard panels intact.
+- Confirm `/display` does not query or render to-dos, and verify the phone app independently with active, completed, empty, long, and unavailable-list states.
 - Check the app at narrow iPhone and desktop sizes, including keyboard, drag handles, arrows, archive and failed requests. Verify actual Home Screen install/relaunch/session persistence on an iPhone and refresh behavior on the EO1; desktop browser emulation cannot establish those device-specific results.
