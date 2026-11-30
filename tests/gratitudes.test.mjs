@@ -78,6 +78,7 @@ test("notice board keeps its minute switch and gratitude panel renders quote aut
   assert.match(svg, /id="gratitudes"/);
   assert.equal((svg.match(/class="gratitude-card"/g) || []).length, 2);
   assert.match(svg, /A quiet &amp; lovely morning/);
+  assert.match(svg, /<text x="287" y="1123"[^>]*>“A quiet &amp; lovely morning”<\/text>/);
   assert.match(svg, /Deniz &lt;3 · Nov 28/);
   assert.match(svg, /Mike · Nov 21/);
   assert.match(gratitudePanel({ records: [] }), /No gratitudes recorded in the last 30 days/);
