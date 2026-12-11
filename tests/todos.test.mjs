@@ -7,6 +7,7 @@ import { createTodoHandler } from '../lib/todo-api.mjs';
 import { validTodoBearer } from '../lib/todo-auth.mjs';
 import { createSession, passwordHash } from '../lib/display-auth.mjs';
 import login from '../pages/api/display/login.js';
+import { getSwipeIntent, limitSwipeOffset, swipeProgress, swipeShouldCommit, swipeThreshold } from '../lib/todo-swipe.mjs';
 
 const first = 'be4b6329-4c74-4a5d-b3bc-fbeadf8da4c8';
 const second = 'ab3558b5-8741-4aaa-a421-f8ba1ab05f31';
@@ -204,4 +205,36 @@ test('to-do UI exposes accessible mobile edit, save and cancel controls', () => 
   assert.match(source, /maxLength=\{300\}/);
   assert.match(source, />Cancel<\/button><button className={styles\.saveEdit}/);
   assert.match(source, /'If-Match': `"todos-\$\{editRevision\}"`/);
+});
+
+test('swipe gestures preserve scrolling, cap movement and commit only past a stable threshold', () => {
+  assert.equal(getSwipeIntent(4, 5), null);
+  assert.equal(getSwipeIntent(8, 24), 'vertical');
+  assert.equal(getSwipeIntent(24, 8), 'horizontal');
+  assert.equal(getSwipeIntent(12, 11), null);
+  assert.equal(swipeThreshold(200), 64);
+  assert.equal(swipeThreshold(340), 95.2);
+  assert.equal(swipeThreshold(600), 96);
+  assert.equal(limitSwipeOffset(250, 300), 126);
+  assert.equal(limitSwipeOffset(-250, 500), -132);
+  assert.equal(swipeShouldCommit(95, 340), false);
+  assert.equal(swipeShouldCommit(-96, 340), true);
+  assert.equal(swipeProgress(-50, 100), .5);
+  assert.equal(swipeProgress(150, 100), 1);
+});
+
+test('to-do rows provide live directional previews and retain accessible action fallbacks', () => {
+  const source = readFileSync(new URL('../pages/todos.js', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../styles/Todos.module.css', import.meta.url), 'utf8');
+  assert.match(source, /getSwipeIntent\(dx, dy\)/);
+  assert.match(source, /event\.target\.closest\('button,input,form,a'\)/);
+  assert.match(source, /onPointerCancel=\{\(event\) => finishSwipe\(event, true\)\}/);
+  assert.match(source, /window\.confirm\(`Delete “\$\{gesture\.item\.text\}”\? This cannot be undone\.`\)/);
+  assert.match(source, /aria-label=\{`Edit \$\{item\.text\}`\}/);
+  assert.match(source, /aria-label=\{`Delete \$\{item\.text\}`\}/);
+  assert.match(source, /className=\{styles\.editPreview\}><Icon name="edit"/);
+  assert.match(source, /className=\{styles\.deletePreview\}><Icon name="trash"/);
+  assert.match(css, /touch-action:pan-y/);
+  assert.match(css, /\.editPreview[^}]*background:#527348/);
+  assert.match(css, /\.deletePreview[^}]*background:#a9523d/);
 });

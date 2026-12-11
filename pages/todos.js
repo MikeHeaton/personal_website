@@ -1,5 +1,6 @@
 import Head from 'next/head';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { getSwipeIntent, limitSwipeOffset, swipeProgress, swipeShouldCommit } from '../lib/todo-swipe.mjs';
 import styles from '../styles/Todos.module.css';
 
 export async function getServerSideProps({ req, res, query }) {
@@ -30,6 +31,7 @@ export default function Todos({ signedIn, ready, loginError, initial }) {
   const [editDraft, setEditDraft] = useState('');
   const [editRevision, setEditRevision] = useState(null);
   const [dragOrder, setDragOrder] = useState(null);
+  const [swipe, setSwipe] = useState(null);
   const [message, setMessage] = useState('');
   const [error, setError] = useState(signedIn && !initial ? 'The list is unavailable. Please try again.' : '');
   const [expired, setExpired] = useState(false);
@@ -39,6 +41,8 @@ export default function Todos({ signedIn, ready, loginError, initial }) {
   const requestVersion = useRef(0);
   const busyRef = useRef(false);
   const drag = useRef(null);
+  const swipeGesture = useRef(null);
+  const swipeTimer = useRef(null);
   const pendingAdd = useRef(null);
   const online = useRef(true);
 
@@ -57,7 +61,7 @@ export default function Todos({ signedIn, ready, loginError, initial }) {
   useEffect(() => {
     if (!signedIn) return;
     online.current = navigator.onLine;
-    const update = () => { if (!document.hidden && !busyRef.current && !drag.current) refresh(); };
+    const update = () => { if (!document.hidden && !busyRef.current && !drag.current && !swipeGesture.current) refresh(); };
     const connected = () => { online.current = true; update(); };
     const disconnected = () => { online.current = false; setError('You’re offline. Reconnect before making changes.'); };
     const timer = setInterval(update, 30000);
@@ -66,7 +70,7 @@ export default function Todos({ signedIn, ready, loginError, initial }) {
     window.addEventListener('offline', disconnected);
     document.addEventListener('visibilitychange', update);
     update();
-    return () => { clearInterval(timer); window.removeEventListener('focus', update); window.removeEventListener('online', connected); window.removeEventListener('offline', disconnected); document.removeEventListener('visibilitychange', update); requestVersion.current++; };
+    return () => { clearInterval(timer); clearTimeout(swipeTimer.current); window.removeEventListener('focus', update); window.removeEventListener('online', connected); window.removeEventListener('offline', disconnected); document.removeEventListener('visibilitychange', update); requestVersion.current++; };
   }, [signedIn, refresh]);
 
   async function mutate(path, method, body, headers = {}, success = 'Saved.') {
@@ -103,6 +107,49 @@ export default function Todos({ signedIn, ready, loginError, initial }) {
   }
 
   function cancelEdit() { setEditing(null); setEditDraft(''); setEditRevision(null); }
+
+  function settleSwipe(id) {
+    setSwipe({ id, offset: 0, settling: true });
+    clearTimeout(swipeTimer.current);
+    swipeTimer.current = setTimeout(() => setSwipe((current) => current?.id === id ? null : current), 190);
+  }
+
+  function startSwipe(event, item) {
+    if (disabled || arranging || editing !== null || (event.pointerType === 'mouse' && event.button !== 0)) return;
+    if (event.target.closest('button,input,form,a')) return;
+    clearTimeout(swipeTimer.current);
+    if (swipeGesture.current) return;
+    setSwipe(null);
+    swipeGesture.current = { id: item.id, item, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, axis: null, offset: 0, width: event.currentTarget.getBoundingClientRect().width };
+  }
+
+  function moveSwipe(event) {
+    const gesture = swipeGesture.current;
+    if (!gesture || gesture.pointerId !== event.pointerId) return;
+    const dx = event.clientX - gesture.startX, dy = event.clientY - gesture.startY;
+    if (!gesture.axis) {
+      gesture.axis = getSwipeIntent(dx, dy);
+      if (gesture.axis === 'vertical') { swipeGesture.current = null; return; }
+      if (gesture.axis !== 'horizontal') return;
+      event.currentTarget.setPointerCapture(event.pointerId);
+    }
+    event.preventDefault();
+    gesture.offset = limitSwipeOffset(dx, gesture.width);
+    setSwipe({ id: gesture.id, offset: gesture.offset, settling: false });
+  }
+
+  function finishSwipe(event, cancelled = false) {
+    const gesture = swipeGesture.current;
+    if (!gesture || (event?.pointerId !== undefined && gesture.pointerId !== event.pointerId)) return;
+    swipeGesture.current = null;
+    if (event?.currentTarget?.hasPointerCapture?.(gesture.pointerId)) event.currentTarget.releasePointerCapture(gesture.pointerId);
+    if (gesture.axis !== 'horizontal') return;
+    const committed = !cancelled && swipeShouldCommit(gesture.offset, gesture.width);
+    settleSwipe(gesture.id);
+    if (!committed) return;
+    if (gesture.offset > 0) beginEdit(gesture.item);
+    else if (window.confirm(`Delete “${gesture.item.text}”? This cannot be undone.`)) mutate(`/${gesture.item.id}`, 'DELETE', undefined, {}, 'Deleted.');
+  }
 
   async function saveEdit(event, item) {
     event.preventDefault();
@@ -210,7 +257,13 @@ export default function Todos({ signedIn, ready, loginError, initial }) {
           <div className={styles.srOnly} role="status" aria-live="polite">{message}{busy ? ' Saving…' : ''}</div>
           {arranging && <p className={styles.arrangeHelp}>Drag a handle or use the arrows to move an item.</p>}
           {data && visible.length === 0 ? <div className={styles.empty}><span className={styles.emptyIcon}><Icon name="check" /></span><h2>{tab === 'done' ? 'Good things take a start.' : 'A little room to breathe.'}</h2><p>{tab === 'done' ? 'Completed to-dos will be kept here.' : 'You’re all caught up. Add something when it comes to mind.'}</p></div> : <ul className={styles.list} aria-label={tab === 'done' ? 'Completed to-dos' : 'Outstanding to-dos'} aria-busy={busy}>
-            {visible.map((item, index) => <li key={item.id} data-todo-id={item.id} className={`${styles.item} ${item.done ? styles.completed : ''} ${editing === item.id ? styles.editing : ''} ${drag.current?.id === item.id ? styles.dragging : ''}`}>
+            {visible.map((item, index) => {
+              const itemSwipe = swipe?.id === item.id ? swipe : null;
+              const progress = itemSwipe ? swipeProgress(itemSwipe.offset, 100) : 0;
+              return <li key={item.id} data-todo-id={item.id} className={`${styles.swipeItem} ${itemSwipe?.offset > 0 ? styles.swipeRight : ''} ${itemSwipe?.offset < 0 ? styles.swipeLeft : ''}`} style={{ '--swipe-x': `${itemSwipe?.offset || 0}px`, '--swipe-progress': progress }}>
+              <div className={styles.swipeActions} aria-hidden="true"><span className={styles.editPreview}><Icon name="edit" /><b>Edit</b></span><span className={styles.deletePreview}><Icon name="trash" /><b>Delete</b></span></div>
+              <div className={`${styles.item} ${item.done ? styles.completed : ''} ${editing === item.id ? styles.editing : ''} ${drag.current?.id === item.id ? styles.dragging : ''} ${itemSwipe?.settling ? styles.swipeSettling : ''}`}
+                onPointerDown={(event) => startSwipe(event, item)} onPointerMove={moveSwipe} onPointerUp={(event) => finishSwipe(event)} onPointerCancel={(event) => finishSwipe(event, true)}>
               {arranging ? <button className={styles.grip} aria-label={`Drag ${item.text}`} disabled={disabled} onPointerDown={(event) => startDrag(event, item.id)} onPointerMove={moveDrag} onPointerUp={() => endDrag()} onPointerCancel={() => endDrag(true)}><Icon name="grip" /></button>
                 : <button className={`${styles.check} ${item.done ? styles.checked : ''}`} aria-label={item.done ? `Restore ${item.text}` : `Complete ${item.text}`} disabled={disabled || editing === item.id} onClick={() => mutate(`/${item.id}`, 'PATCH', { done: !item.done }, {}, item.done ? 'Restored to your list.' : 'Marked complete.')}><Icon name={item.done ? 'undo' : 'check'} /></button>}
               {editing === item.id ? <form className={styles.editForm} onSubmit={(event) => saveEdit(event, item)}>
@@ -222,7 +275,8 @@ export default function Todos({ signedIn, ready, loginError, initial }) {
                 {arranging ? <div className={styles.arrows}><button aria-label={`Move ${item.text} up`} disabled={disabled || index === 0} onClick={() => move(item.id, -1)}><Icon name="up" /></button><button aria-label={`Move ${item.text} down`} disabled={disabled || index === active.length - 1} onClick={() => move(item.id, 1)}><Icon name="down" /></button></div>
                   : <div className={styles.itemActions}><button className={styles.edit} aria-label={`Edit ${item.text}`} disabled={disabled} onClick={() => beginEdit(item)}><Icon name="edit" /></button><button className={styles.delete} aria-label={`Delete ${item.text}`} disabled={disabled} onClick={() => { if (window.confirm(`Delete “${item.text}”? This cannot be undone.`)) mutate(`/${item.id}`, 'DELETE', undefined, {}, 'Deleted.'); }}><Icon name="trash" /></button></div>}
               </>}
-            </li>)}
+              </div>
+            </li>})}
           </ul>}
           <footer className={styles.footer}><span>Shared with your family</span><span aria-hidden="true">✳</span><span>{busy ? 'Saving…' : 'Made for home'}</span></footer>
         </>}
