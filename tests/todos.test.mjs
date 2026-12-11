@@ -47,6 +47,21 @@ test('ordering, completion, archive, undo and deletion preserve the shared model
   assert.equal(applyTodoChange(doc, { type: 'delete', id: second }).document, doc);
 });
 
+test('editing active and completed text preserves order, completion and timestamps', () => {
+  let doc = fixture();
+  doc = applyTodoChange(doc, { type: 'done', id: first, body: { done: true } }, { now }).document;
+  const before = structuredClone(doc), revision = doc.revision;
+  doc = applyTodoChange(doc, { type: 'edit', id: first, body: { text: '  Buy oat milk  ' }, ifMatch: todoEtag(revision) }).document;
+  const edited = doc.items.find((item) => item.id === first);
+  assert.equal(edited.text, 'Buy oat milk');
+  assert.equal(edited.done, true);
+  assert.equal(edited.createdAt, before.items.find((item) => item.id === first).createdAt);
+  assert.equal(edited.completedAt, now);
+  assert.deepEqual(doc.activeOrder, before.activeOrder);
+  assert.throws(() => applyTodoChange(doc, { type: 'edit', id: second, body: { text: 'Changed' }, ifMatch: todoEtag(revision) }), (e) => e.status === 412);
+  assert.throws(() => applyTodoChange(doc, { type: 'edit', id: second, body: { text: '' }, ifMatch: todoEtag(doc.revision) }), /invalid_text/);
+});
+
 test('stale or partial reorder fails without modifying the list', () => {
   const doc = fixture(), original = JSON.stringify(doc);
   assert.throws(() => applyTodoChange(doc, { type: 'order', body: { ids: [second, first] } }), (e) => e.status === 428);
@@ -143,6 +158,10 @@ test('API executes add, active/archive reads, completion, undo, order and deleti
   res = await call('collection', request()); assert.equal(res.body.items.length, 0);
   res = await call('collection', request({ query: { status: 'done' } })); assert.equal(res.body.items[0].id, id);
   res = await call('item', request({ method: 'PATCH', query: { id }, body: { done: false } })); assert.equal(res.body.item.completedAt, null);
+  const createdAt = res.body.item.createdAt;
+  res = await call('item', request({ method: 'PATCH', query: { id }, body: { text: 'Renamed' }, headers: { ...request().headers, 'if-match': '"todos-3"' } }));
+  assert.equal(res.statusCode, 200); assert.equal(res.body.item.text, 'Renamed'); assert.equal(res.body.item.createdAt, createdAt); assert.equal(res.body.item.done, false);
+  res = await call('item', request({ method: 'PATCH', query: { id }, body: { text: 'Stale change' }, headers: { ...request().headers, 'if-match': '"todos-3"' } })); assert.equal(res.statusCode, 412);
   res = await call('order', request({ method: 'PUT', body: { ids: [id] }, headers: { ...request().headers, 'if-match': '"todos-0"' } })); assert.equal(res.statusCode, 412);
   res = await call('export', request()); assert.equal(res.body.schemaVersion, 1); assert.match(res.headers['Content-Disposition'], /todos.json/);
   res = await call('item', request({ method: 'DELETE', query: { id } })); assert.equal(res.statusCode, 200);
@@ -177,4 +196,12 @@ test('home-screen manifest and PNG icons define a standalone app scoped to the l
   const manifest = JSON.parse(readFileSync(new URL('../public/todos/manifest.webmanifest', import.meta.url)));
   assert.equal(manifest.start_url, '/todos'); assert.equal(manifest.scope, '/todos'); assert.equal(manifest.display, 'standalone');
   for (const size of [180, 192, 512]) { const png = readFileSync(new URL(`../public/todos/icon-${size}.png`, import.meta.url)); assert.equal(png.readUInt32BE(16), size); assert.equal(png.readUInt32BE(20), size); }
+});
+
+test('to-do UI exposes accessible mobile edit, save and cancel controls', () => {
+  const source = readFileSync(new URL('../pages/todos.js', import.meta.url), 'utf8');
+  assert.match(source, /aria-label={`Edit \$\{item\.text\}`}/);
+  assert.match(source, /maxLength=\{300\}/);
+  assert.match(source, />Cancel<\/button><button className={styles\.saveEdit}/);
+  assert.match(source, /'If-Match': `"todos-\$\{editRevision\}"`/);
 });

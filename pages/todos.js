@@ -16,7 +16,7 @@ export async function getServerSideProps({ req, res, query }) {
 }
 
 function Icon({ name, ...props }) {
-  const paths = { check: 'm5 12 4 4L19 6', plus: 'M12 5v14M5 12h14', trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5', up: 'm6 14 6-6 6 6', down: 'm6 10 6 6 6-6', grip: 'M8 5h.01M16 5h.01M8 12h.01M16 12h.01M8 19h.01M16 19h.01', undo: 'M9 5 4 10l5 5M4 10h10a5 5 0 0 1 0 10' };
+  const paths = { check: 'm5 12 4 4L19 6', plus: 'M12 5v14M5 12h14', trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5', edit: 'M4 20h4L19 9l-4-4L4 16v4M13.5 6.5l4 4', up: 'm6 14 6-6 6 6', down: 'm6 10 6 6 6-6', grip: 'M8 5h.01M16 5h.01M8 12h.01M16 12h.01M8 19h.01M16 19h.01', undo: 'M9 5 4 10l5 5M4 10h10a5 5 0 0 1 0 10' };
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}><path d={paths[name]} /></svg>;
 }
 
@@ -26,12 +26,16 @@ export default function Todos({ signedIn, ready, loginError, initial }) {
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [arranging, setArranging] = useState(false);
+  const [editing, setEditing] = useState(null);
+  const [editDraft, setEditDraft] = useState('');
+  const [editRevision, setEditRevision] = useState(null);
   const [dragOrder, setDragOrder] = useState(null);
   const [message, setMessage] = useState('');
   const [error, setError] = useState(signedIn && !initial ? 'The list is unavailable. Please try again.' : '');
   const [expired, setExpired] = useState(false);
   const [signInError, setSignInError] = useState(loginError ? 'That password wasn’t right. Please try again.' : '');
   const input = useRef(null);
+  const editInput = useRef(null);
   const requestVersion = useRef(0);
   const busyRef = useRef(false);
   const drag = useRef(null);
@@ -73,7 +77,7 @@ export default function Todos({ signedIn, ready, loginError, initial }) {
     try {
       const response = await fetch(`/api/todos${path}`, { method, headers: { 'Content-Type': 'application/json', ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
       if (response.status === 401) { setExpired(true); throw new Error('Your session has expired. Sign in to continue.'); }
-      if (response.status === 412) { await refresh(); throw new Error('The list changed on another device. Check the latest order and try again.'); }
+      if (response.status === 412) { cancelEdit(); await refresh(); throw new Error('The list changed on another device. Check the latest list and try again.'); }
       if (response.status === 429) throw new Error('A few too many changes at once. Try again in a minute.');
       if (!response.ok) throw new Error('Could not confirm this change. Please try again.');
       setMessage(success);
@@ -91,6 +95,21 @@ export default function Todos({ signedIn, ready, loginError, initial }) {
     if (await mutate('', 'POST', { text }, { 'Idempotency-Key': pendingAdd.current.key }, 'Added to your list.')) {
       setDraft(''); setTab('active'); pendingAdd.current = null; input.current?.focus();
     }
+  }
+
+  function beginEdit(item) {
+    setEditing(item.id); setEditDraft(item.text); setEditRevision(data.revision); setMessage(''); setError('');
+    requestAnimationFrame(() => { editInput.current?.focus(); editInput.current?.select(); });
+  }
+
+  function cancelEdit() { setEditing(null); setEditDraft(''); setEditRevision(null); }
+
+  async function saveEdit(event, item) {
+    event.preventDefault();
+    const text = editDraft.trim();
+    if (!text) return;
+    if (text === item.text) { cancelEdit(); return; }
+    if (await mutate(`/${item.id}`, 'PATCH', { text }, { 'If-Match': `"todos-${editRevision}"` }, 'To-do updated.')) cancelEdit();
   }
 
   async function signIn(event) {
@@ -180,8 +199,8 @@ export default function Todos({ signedIn, ready, loginError, initial }) {
             <button type="submit" aria-label="Add to-do" disabled={disabled || !draft.trim()}><Icon name="plus" /></button>
           </form>
           <div className={styles.tabs} aria-label="List views">
-            <button aria-pressed={tab === 'active'} className={tab === 'active' ? styles.selected : ''} onClick={() => { setTab('active'); setMessage(''); }}>To do <span>{data ? active.length : '—'}</span></button>
-            <button aria-pressed={tab === 'done'} className={tab === 'done' ? styles.selected : ''} onClick={() => { setTab('done'); setArranging(false); setMessage(''); }}>Completed <span>{data ? archive.length : '—'}</span></button>
+            <button aria-pressed={tab === 'active'} className={tab === 'active' ? styles.selected : ''} onClick={() => { setTab('active'); cancelEdit(); setMessage(''); }}>To do <span>{data ? active.length : '—'}</span></button>
+            <button aria-pressed={tab === 'done'} className={tab === 'done' ? styles.selected : ''} onClick={() => { setTab('done'); setArranging(false); cancelEdit(); setMessage(''); }}>Completed <span>{data ? archive.length : '—'}</span></button>
           </div>
           <div className={styles.listToolbar}>
             <span>{tab === 'done' ? 'A record of things done' : 'One thing at a time'}</span>
@@ -191,12 +210,18 @@ export default function Todos({ signedIn, ready, loginError, initial }) {
           <div className={styles.srOnly} role="status" aria-live="polite">{message}{busy ? ' Saving…' : ''}</div>
           {arranging && <p className={styles.arrangeHelp}>Drag a handle or use the arrows to move an item.</p>}
           {data && visible.length === 0 ? <div className={styles.empty}><span className={styles.emptyIcon}><Icon name="check" /></span><h2>{tab === 'done' ? 'Good things take a start.' : 'A little room to breathe.'}</h2><p>{tab === 'done' ? 'Completed to-dos will be kept here.' : 'You’re all caught up. Add something when it comes to mind.'}</p></div> : <ul className={styles.list} aria-label={tab === 'done' ? 'Completed to-dos' : 'Outstanding to-dos'} aria-busy={busy}>
-            {visible.map((item, index) => <li key={item.id} data-todo-id={item.id} className={`${styles.item} ${item.done ? styles.completed : ''} ${drag.current?.id === item.id ? styles.dragging : ''}`}>
+            {visible.map((item, index) => <li key={item.id} data-todo-id={item.id} className={`${styles.item} ${item.done ? styles.completed : ''} ${editing === item.id ? styles.editing : ''} ${drag.current?.id === item.id ? styles.dragging : ''}`}>
               {arranging ? <button className={styles.grip} aria-label={`Drag ${item.text}`} disabled={disabled} onPointerDown={(event) => startDrag(event, item.id)} onPointerMove={moveDrag} onPointerUp={() => endDrag()} onPointerCancel={() => endDrag(true)}><Icon name="grip" /></button>
-                : <button className={`${styles.check} ${item.done ? styles.checked : ''}`} aria-label={item.done ? `Restore ${item.text}` : `Complete ${item.text}`} disabled={disabled} onClick={() => mutate(`/${item.id}`, 'PATCH', { done: !item.done }, {}, item.done ? 'Restored to your list.' : 'Marked complete.')}><Icon name={item.done ? 'undo' : 'check'} /></button>}
-              <div className={styles.itemText}><span>{item.text}</span>{item.done && <time dateTime={item.completedAt}>{new Date(item.completedAt).toLocaleDateString('en-US', { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', year: 'numeric' })}</time>}</div>
-              {arranging ? <div className={styles.arrows}><button aria-label={`Move ${item.text} up`} disabled={disabled || index === 0} onClick={() => move(item.id, -1)}><Icon name="up" /></button><button aria-label={`Move ${item.text} down`} disabled={disabled || index === active.length - 1} onClick={() => move(item.id, 1)}><Icon name="down" /></button></div>
-                : <button className={styles.delete} aria-label={`Delete ${item.text}`} disabled={disabled} onClick={() => { if (window.confirm(`Delete “${item.text}”? This cannot be undone.`)) mutate(`/${item.id}`, 'DELETE', undefined, {}, 'Deleted.'); }}><Icon name="trash" /></button>}
+                : <button className={`${styles.check} ${item.done ? styles.checked : ''}`} aria-label={item.done ? `Restore ${item.text}` : `Complete ${item.text}`} disabled={disabled || editing === item.id} onClick={() => mutate(`/${item.id}`, 'PATCH', { done: !item.done }, {}, item.done ? 'Restored to your list.' : 'Marked complete.')}><Icon name={item.done ? 'undo' : 'check'} /></button>}
+              {editing === item.id ? <form className={styles.editForm} onSubmit={(event) => saveEdit(event, item)}>
+                <label className={styles.srOnly} htmlFor={`edit-${item.id}`}>Edit {item.text}</label>
+                <input ref={editInput} id={`edit-${item.id}`} value={editDraft} onChange={(event) => setEditDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Escape') cancelEdit(); }} maxLength={300} autoComplete="off" enterKeyHint="done" disabled={busy} />
+                <div className={styles.editActions}><button type="button" onClick={cancelEdit} disabled={busy}>Cancel</button><button className={styles.saveEdit} type="submit" disabled={busy || !editDraft.trim()}>Save</button></div>
+              </form> : <>
+                <div className={styles.itemText}><span>{item.text}</span>{item.done && <time dateTime={item.completedAt}>{new Date(item.completedAt).toLocaleDateString('en-US', { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', year: 'numeric' })}</time>}</div>
+                {arranging ? <div className={styles.arrows}><button aria-label={`Move ${item.text} up`} disabled={disabled || index === 0} onClick={() => move(item.id, -1)}><Icon name="up" /></button><button aria-label={`Move ${item.text} down`} disabled={disabled || index === active.length - 1} onClick={() => move(item.id, 1)}><Icon name="down" /></button></div>
+                  : <div className={styles.itemActions}><button className={styles.edit} aria-label={`Edit ${item.text}`} disabled={disabled} onClick={() => beginEdit(item)}><Icon name="edit" /></button><button className={styles.delete} aria-label={`Delete ${item.text}`} disabled={disabled} onClick={() => { if (window.confirm(`Delete “${item.text}”? This cannot be undone.`)) mutate(`/${item.id}`, 'DELETE', undefined, {}, 'Deleted.'); }}><Icon name="trash" /></button></div>}
+              </>}
             </li>)}
           </ul>}
           <footer className={styles.footer}><span>Shared with your family</span><span aria-hidden="true">✳</span><span>{busy ? 'Saving…' : 'Made for home'}</span></footer>
