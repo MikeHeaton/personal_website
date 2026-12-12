@@ -34,6 +34,7 @@
 .deletePreview{justify-content:flex-end;padding-right:20px;margin-left:auto;background:#a9523d}
 .swipeRight .editPreview,.swipeLeft .deletePreview{opacity:var(--swipe-progress);transform:scale(calc(.72 + var(--swipe-progress) * .28));transition:opacity .04s linear}
 .item{position:relative;z-index:1;display:flex;align-items:center;gap:7px;border:1px solid #e0e0d2;border-radius:14px;background:#fffdf7;padding:12px 8px;min-height:76px;touch-action:pan-y;transform:translate3d(var(--swipe-x),0,0);transition:background .15s;will-change:transform}
+.item:focus-visible{outline:2px solid #527348;outline-offset:2px}
 .item.swipeSettling{transition:transform .18s cubic-bezier(.2,.75,.25,1),background .15s}
 .itemText{flex:1;min-width:0;padding:4px 3px;overflow-wrap:anywhere;font-size:17px;line-height:1.4}
 .itemText time{display:block;font-size:11px;color:#888b7c;margin-top:6px}
@@ -43,12 +44,6 @@
 .check:hover svg,.check:focus-visible svg{stroke:#243d2e;background:#edf1e5}
 .item .checked svg{stroke:#527348;border:0;background:#edf1e5;padding:6px}
 .completed .itemText>span{color:#727d69;text-decoration:line-through;text-decoration-color:#b7bead}
-.item .delete{color:#919782}
-.itemActions{display:flex;flex-shrink:0}
-.item .edit,.item .delete{min-width:42px}
-.item .edit svg,.item .delete svg{width:19px;height:19px}
-.item .edit:hover{background:#edf1e5;color:#47613e}
-.item .delete:hover{background:#f4e6df;color:#9e4b35}
 .editing{align-items:flex-start;border-color:#aab69b;background:#fffef9}
 .editing .check{margin-top:5px}
 .editForm{flex:1;min-width:0}

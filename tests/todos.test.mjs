@@ -199,9 +199,11 @@ test('home-screen manifest and PNG icons define a standalone app scoped to the l
   for (const size of [180, 192, 512]) { const png = readFileSync(new URL(`../public/todos/icon-${size}.png`, import.meta.url)); assert.equal(png.readUInt32BE(16), size); assert.equal(png.readUInt32BE(20), size); }
 });
 
-test('to-do UI exposes accessible mobile edit, save and cancel controls', () => {
+test('to-do UI opens the mobile keyboard synchronously and exposes save and cancel controls', () => {
   const source = readFileSync(new URL('../pages/todos.js', import.meta.url), 'utf8');
-  assert.match(source, /aria-label={`Edit \$\{item\.text\}`}/);
+  assert.match(source, /flushSync\(\(\) => \{ setEditing\(item\.id\)/);
+  assert.match(source, /editInput\.current\?\.focus\(\{ preventScroll: true \}\)/);
+  assert.match(source, /editInput\.current\?\.select\(\)/);
   assert.match(source, /maxLength=\{300\}/);
   assert.match(source, />Cancel<\/button><button className={styles\.saveEdit}/);
   assert.match(source, /'If-Match': `"todos-\$\{editRevision\}"`/);
@@ -223,18 +225,21 @@ test('swipe gestures preserve scrolling, cap movement and commit only past a sta
   assert.equal(swipeProgress(150, 100), 1);
 });
 
-test('to-do rows provide live directional previews and retain accessible action fallbacks', () => {
+test('to-do rows use swipe-only visible actions with live previews and keyboard fallbacks', () => {
   const source = readFileSync(new URL('../pages/todos.js', import.meta.url), 'utf8');
   const css = readFileSync(new URL('../styles/Todos.module.css', import.meta.url), 'utf8');
   assert.match(source, /getSwipeIntent\(dx, dy\)/);
   assert.match(source, /event\.target\.closest\('button,input,form,a'\)/);
   assert.match(source, /onPointerCancel=\{\(event\) => finishSwipe\(event, true\)\}/);
-  assert.match(source, /window\.confirm\(`Delete “\$\{gesture\.item\.text\}”\? This cannot be undone\.`\)/);
-  assert.match(source, /aria-label=\{`Edit \$\{item\.text\}`\}/);
-  assert.match(source, /aria-label=\{`Delete \$\{item\.text\}`\}/);
+  assert.match(source, /window\.confirm\(`Delete “\$\{item\.text\}”\? This cannot be undone\.`\)/);
+  assert.match(source, /Swipe right to edit or left to delete\. Press Enter to edit or Delete to delete\./);
+  assert.match(source, /event\.key === 'Enter'/);
+  assert.match(source, /event\.key === 'Delete' \|\| event\.key === 'Backspace'/);
+  assert.doesNotMatch(source, /styles\.itemActions/);
   assert.match(source, /className=\{styles\.editPreview\}><Icon name="edit"/);
   assert.match(source, /className=\{styles\.deletePreview\}><Icon name="trash"/);
   assert.match(css, /touch-action:pan-y/);
+  assert.match(css, /\.item:focus-visible/);
   assert.match(css, /\.editPreview[^}]*background:#527348/);
   assert.match(css, /\.deletePreview[^}]*background:#a9523d/);
 });

@@ -1,5 +1,6 @@
 import Head from 'next/head';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { getSwipeIntent, limitSwipeOffset, swipeProgress, swipeShouldCommit } from '../lib/todo-swipe.mjs';
 import styles from '../styles/Todos.module.css';
 
@@ -102,11 +103,17 @@ export default function Todos({ signedIn, ready, loginError, initial }) {
   }
 
   function beginEdit(item) {
-    setEditing(item.id); setEditDraft(item.text); setEditRevision(data.revision); setMessage(''); setError('');
-    requestAnimationFrame(() => { editInput.current?.focus(); editInput.current?.select(); });
+    // iOS opens the software keyboard only when focus stays inside the gesture event.
+    flushSync(() => { setEditing(item.id); setEditDraft(item.text); setEditRevision(data.revision); setMessage(''); setError(''); });
+    editInput.current?.focus({ preventScroll: true });
+    editInput.current?.select();
   }
 
   function cancelEdit() { setEditing(null); setEditDraft(''); setEditRevision(null); }
+
+  function deleteItem(item) {
+    if (window.confirm(`Delete “${item.text}”? This cannot be undone.`)) mutate(`/${item.id}`, 'DELETE', undefined, {}, 'Deleted.');
+  }
 
   function settleSwipe(id) {
     setSwipe({ id, offset: 0, settling: true });
@@ -148,7 +155,7 @@ export default function Todos({ signedIn, ready, loginError, initial }) {
     settleSwipe(gesture.id);
     if (!committed) return;
     if (gesture.offset > 0) beginEdit(gesture.item);
-    else if (window.confirm(`Delete “${gesture.item.text}”? This cannot be undone.`)) mutate(`/${gesture.item.id}`, 'DELETE', undefined, {}, 'Deleted.');
+    else deleteItem(gesture.item);
   }
 
   async function saveEdit(event, item) {
@@ -263,6 +270,9 @@ export default function Todos({ signedIn, ready, loginError, initial }) {
               return <li key={item.id} data-todo-id={item.id} className={`${styles.swipeItem} ${itemSwipe?.offset > 0 ? styles.swipeRight : ''} ${itemSwipe?.offset < 0 ? styles.swipeLeft : ''}`} style={{ '--swipe-x': `${itemSwipe?.offset || 0}px`, '--swipe-progress': progress }}>
               <div className={styles.swipeActions} aria-hidden="true"><span className={styles.editPreview}><Icon name="edit" /><b>Edit</b></span><span className={styles.deletePreview}><Icon name="trash" /><b>Delete</b></span></div>
               <div className={`${styles.item} ${item.done ? styles.completed : ''} ${editing === item.id ? styles.editing : ''} ${drag.current?.id === item.id ? styles.dragging : ''} ${itemSwipe?.settling ? styles.swipeSettling : ''}`}
+                tabIndex={!arranging && editing !== item.id ? 0 : -1}
+                aria-label={!arranging && editing !== item.id ? `${item.text}. Swipe right to edit or left to delete. Press Enter to edit or Delete to delete.` : undefined}
+                onKeyDown={(event) => { if (event.target !== event.currentTarget) return; if (event.key === 'Enter') { event.preventDefault(); beginEdit(item); } else if (event.key === 'Delete' || event.key === 'Backspace') { event.preventDefault(); deleteItem(item); } }}
                 onPointerDown={(event) => startSwipe(event, item)} onPointerMove={moveSwipe} onPointerUp={(event) => finishSwipe(event)} onPointerCancel={(event) => finishSwipe(event, true)}>
               {arranging ? <button className={styles.grip} aria-label={`Drag ${item.text}`} disabled={disabled} onPointerDown={(event) => startDrag(event, item.id)} onPointerMove={moveDrag} onPointerUp={() => endDrag()} onPointerCancel={() => endDrag(true)}><Icon name="grip" /></button>
                 : <button className={`${styles.check} ${item.done ? styles.checked : ''}`} aria-label={item.done ? `Restore ${item.text}` : `Complete ${item.text}`} disabled={disabled || editing === item.id} onClick={() => mutate(`/${item.id}`, 'PATCH', { done: !item.done }, {}, item.done ? 'Restored to your list.' : 'Marked complete.')}><Icon name={item.done ? 'undo' : 'check'} /></button>}
@@ -272,8 +282,7 @@ export default function Todos({ signedIn, ready, loginError, initial }) {
                 <div className={styles.editActions}><button type="button" onClick={cancelEdit} disabled={busy}>Cancel</button><button className={styles.saveEdit} type="submit" disabled={busy || !editDraft.trim()}>Save</button></div>
               </form> : <>
                 <div className={styles.itemText}><span>{item.text}</span>{item.done && <time dateTime={item.completedAt}>{new Date(item.completedAt).toLocaleDateString('en-US', { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', year: 'numeric' })}</time>}</div>
-                {arranging ? <div className={styles.arrows}><button aria-label={`Move ${item.text} up`} disabled={disabled || index === 0} onClick={() => move(item.id, -1)}><Icon name="up" /></button><button aria-label={`Move ${item.text} down`} disabled={disabled || index === active.length - 1} onClick={() => move(item.id, 1)}><Icon name="down" /></button></div>
-                  : <div className={styles.itemActions}><button className={styles.edit} aria-label={`Edit ${item.text}`} disabled={disabled} onClick={() => beginEdit(item)}><Icon name="edit" /></button><button className={styles.delete} aria-label={`Delete ${item.text}`} disabled={disabled} onClick={() => { if (window.confirm(`Delete “${item.text}”? This cannot be undone.`)) mutate(`/${item.id}`, 'DELETE', undefined, {}, 'Deleted.'); }}><Icon name="trash" /></button></div>}
+                {arranging && <div className={styles.arrows}><button aria-label={`Move ${item.text} up`} disabled={disabled || index === 0} onClick={() => move(item.id, -1)}><Icon name="up" /></button><button aria-label={`Move ${item.text} down`} disabled={disabled || index === active.length - 1} onClick={() => move(item.id, 1)}><Icon name="down" /></button></div>}
               </>}
               </div>
             </li>})}
